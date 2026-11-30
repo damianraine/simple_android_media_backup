@@ -59,6 +59,18 @@ class SmbDestination {
             found.distinct()
         }
 
+    fun folderExists(
+        host: String,
+        username: String?,
+        password: String?,
+        domain: String?,
+        shareName: String,
+        folder: String,
+    ): Boolean = useDisk(host, username, password, domain, shareName) { share ->
+        val path = join(folder)
+        path.isEmpty() || share.folderExists(path)
+    }
+
     fun folders(
         host: String,
         username: String?,

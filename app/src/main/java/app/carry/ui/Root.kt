@@ -30,6 +30,7 @@ sealed interface Route {
     data object Find : Route
     data object SignIn : Route
     data object Browse : Route
+    data object LayoutPick : Route
     data object Home : Route
     data object Settings : Route
 }
@@ -95,6 +96,7 @@ fun CarryRoot(
             Route.Find -> FindScreen(container, navigator, draftPad)
             Route.SignIn -> SignInScreen(container, navigator, draftPad)
             Route.Browse -> BrowseScreen(container, navigator, draftPad)
+            Route.LayoutPick -> LayoutPickScreen(container, navigator)
             Route.Home -> HomeScreen(container, navigator)
             Route.Settings -> SettingsScreen(container, navigator, draftPad)
         }

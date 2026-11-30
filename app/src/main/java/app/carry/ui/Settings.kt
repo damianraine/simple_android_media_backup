@@ -115,9 +115,14 @@ fun SettingsScreen(container: AppContainer, navigator: Navigator, draftPad: Draf
         Pill(if (settings.layout == Layout.YEAR_MONTH) "Year / month · in use" else "Year / month") {
             scope.launch { container.settings.update { it.copy(layout = Layout.YEAR_MONTH) } }
         }
-        Pill(if (settings.layout == Layout.SOURCE_FOLDER) "Source folder · in use" else "Source folder") {
+        Pill(if (settings.layout == Layout.SOURCE_FOLDER) "Phone albums · in use" else "Phone albums") {
             scope.launch { container.settings.update { it.copy(layout = Layout.SOURCE_FOLDER) } }
         }
+        Text(
+            "Phone albums keeps Camera, WhatsApp, and similar folders on the drive. It is not a picker for one folder on the phone.",
+            color = Dim,
+            fontSize = 14.sp,
+        )
         Text("Copy times", color = Mist, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
             if (SyncClock.normalize(settings.syncMinutes).isEmpty()) {

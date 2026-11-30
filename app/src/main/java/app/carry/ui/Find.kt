@@ -33,6 +33,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun pushBrowse(navigator: Navigator, draftPad: DraftPad, draft: Draft) {
+    draftPad.draft = draft
+    navigator.push(Route.Browse)
+}
+
 @Composable
 fun FindScreen(container: AppContainer, navigator: Navigator, draftPad: DraftPad) {
     val scope = rememberCoroutineScope()
@@ -54,6 +59,20 @@ fun FindScreen(container: AppContainer, navigator: Navigator, draftPad: DraftPad
         if (found.isEmpty() && status.startsWith("checking")) status = "nothing answered on port 445"
     }
 
+    fun goBrowse(drive: FoundDrive, username: String? = null, password: String? = null, domain: String? = null) {
+        pushBrowse(
+            navigator,
+            draftPad,
+            Draft(
+                host = drive.host,
+                label = drive.name,
+                username = username,
+                password = password,
+                domain = domain,
+            ),
+        )
+    }
+
     fun open(drive: FoundDrive) {
         if (busy) return
         busy = true
@@ -63,12 +82,10 @@ fun FindScreen(container: AppContainer, navigator: Navigator, draftPad: DraftPad
                 runCatching { container.smb.shares(drive.host, null, null, null) }
             }
             busy = false
-            opened.onSuccess {
-                draftPad.draft = Draft(host = drive.host, label = drive.name)
-                navigator.push(Route.Browse)
-            }.onFailure { error ->
+            opened.onSuccess { goBrowse(drive) }
+            opened.onFailure { error ->
                 val text = explain(error)
-                if (text.contains("password", ignoreCase = true) || text.contains("refused", ignoreCase = true)) {
+                if (needsSignIn(text)) {
                     draftPad.draft = Draft(host = drive.host, label = drive.name)
                     navigator.push(Route.SignIn)
                 } else {
@@ -89,6 +106,7 @@ fun FindScreen(container: AppContainer, navigator: Navigator, draftPad: DraftPad
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        OnboardingSteps(current = 1)
         Wordmark(40.sp)
         Text(
             if (scanning) "Looking for servers" else "Pick a server",
@@ -107,7 +125,7 @@ fun FindScreen(container: AppContainer, navigator: Navigator, draftPad: DraftPad
             }
         }
         if (!scanning && drives.isEmpty()) {
-            Text("Nothing answered. Type an address.", color = Dim, fontSize = 16.sp)
+            Text("Nothing answered on Wi-Fi. Type your drive's address below.", color = Dim, fontSize = 16.sp)
         }
         SearchBox("Address", typed) { typed = it }
         Pill("Open") {
@@ -143,6 +161,7 @@ fun SignInScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        OnboardingSteps(current = 2)
         Wordmark(40.sp)
         Text(draft.label, color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Black)
         Text(draft.host, color = Dim, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
@@ -160,17 +179,48 @@ fun SignInScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
                         runCatching { container.smb.shares(draft.host, username, password, domain) }
                     }
                     busy = false
-                    opened.onSuccess {
-                        draftPad.draft = draft.copy(
-                            username = username.ifBlank { null },
-                            password = password.ifBlank { null },
-                            domain = domain.ifBlank { null },
+                    opened.onSuccess { _ ->
+                        pushBrowse(
+                            navigator,
+                            draftPad,
+                            draft.copy(
+                                username = username.ifBlank { null },
+                                password = password.ifBlank { null },
+                                domain = domain.ifBlank { null },
+                            ),
                         )
-                        navigator.push(Route.Browse)
-                    }.onFailure { problem = explain(it, listOf(password)) }
+                    }.onFailure { error ->
+                        val text = explain(error, listOf(password))
+                        if (needsSignIn(text)) {
+                            problem = text
+                        } else {
+                            pushBrowse(
+                                navigator,
+                                draftPad,
+                                draft.copy(
+                                    username = username.ifBlank { null },
+                                    password = password.ifBlank { null },
+                                    domain = domain.ifBlank { null },
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
         problem?.let { Text(it, color = Coral, fontSize = 16.sp) }
+        Pill("Skip — browse without signing in") {
+            pushBrowse(navigator, draftPad, draft)
+        }
     }
+}
+
+private fun needsSignIn(message: String): Boolean {
+    val lower = message.lowercase()
+    return lower.contains("password") ||
+        lower.contains("logon") ||
+        lower.contains("auth") ||
+        lower.contains("access denied") ||
+        lower.contains("refused") ||
+        lower.contains("status_logon_failure")
 }
