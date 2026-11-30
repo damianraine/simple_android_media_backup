@@ -15,6 +15,7 @@ import app.carry.core.store.SecretCodec
 import app.carry.core.store.SettingsCodec
 import app.carry.core.sync.BackupPaths
 import app.carry.core.sync.BackupPlan
+import app.carry.core.sync.FolderPick
 import app.carry.core.sync.FolderSearch
 import app.carry.core.sync.MediaFilter
 import app.carry.core.sync.ShareNames
@@ -207,6 +208,27 @@ class CoreLogicTest {
     fun shareEnumReadsContainerThenCount() {
         val stub = shareEnumStub("backup" to 0)
         assertEquals(listOf("backup"), ShareEnum.diskNames(stub))
+    }
+
+    @Test
+    fun folderPickBuildsTreePathsAndShareLists() {
+        assertEquals("media\u0000backup/phone", FolderPick.nodeId("media", "backup/phone"))
+        assertEquals("photos", FolderPick.childFolder("", "photos"))
+        assertEquals("backup/phone", FolderPick.childFolder("backup", "phone"))
+        assertEquals(listOf("", "backup", "backup/phone"), FolderPick.ancestorChain("backup/phone"))
+        val crumbs = FolderPick.breadcrumbs("media", "backup/phone")
+        assertEquals(3, crumbs.size)
+        assertEquals("phone", crumbs.last().label)
+        assertEquals(listOf("media", "photos"), FolderPick.mergeShares(listOf("media"), listOf("photos"), "media"))
+        assertEquals("homes", FolderPick.manualShare(" homes "))
+        val rows = FolderPick.treeRows(
+            listOf("share"),
+            setOf(FolderPick.nodeId("share", "")),
+            mapOf(FolderPick.nodeId("share", "") to listOf("a", "b")),
+        )
+        assertEquals(3, rows.size)
+        assertEquals("a", rows[1].name)
+        assertEquals("New folder 3", FolderPick.freshChildName(listOf("New folder", "new folder 2")))
     }
 
     @Test

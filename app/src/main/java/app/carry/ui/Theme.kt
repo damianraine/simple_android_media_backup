@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,9 +61,22 @@ val Dim = Color(0xFF9AABC0)
 val Good = Color(0xFF7DFFB3)
 private val ButtonInk = Color(0xFF07111C)
 
+private val CarryColors = darkColorScheme(
+    primary = Sky,
+    onPrimary = ButtonInk,
+    secondary = Gold,
+    background = Ink,
+    onBackground = Mist,
+    surface = Panel,
+    onSurface = Mist,
+    error = Coral,
+)
+
 @Composable
 fun CarryTheme(content: @Composable () -> Unit) {
-    Box(Modifier.background(Ink)) { content() }
+    MaterialTheme(colorScheme = CarryColors, content = {
+        Box(Modifier.background(Ink)) { content() }
+    })
 }
 
 @Composable

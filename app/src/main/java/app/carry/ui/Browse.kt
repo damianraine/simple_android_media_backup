@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +33,8 @@ import androidx.compose.ui.unit.sp
 import app.carry.AppContainer
 import app.carry.core.model.Destination
 import app.carry.core.sync.BackupPaths
+import app.carry.core.sync.FolderPick
+import app.carry.core.sync.FolderSearch
 import app.carry.data.explain
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +45,9 @@ import kotlinx.coroutines.withContext
 fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftPad) {
     val draft = draftPad.draft
     val scope = rememberCoroutineScope()
-    var shares by remember { mutableStateOf<List<String>?>(null) }
+    var listedShares by remember { mutableStateOf<List<String>?>(null) }
+    var extraShares by remember { mutableStateOf<List<String>>(emptyList()) }
+    var shareDraft by remember { mutableStateOf("") }
     var open by remember { mutableStateOf(setOf<String>()) }
     var kids by remember { mutableStateOf(mapOf<String, List<String>>()) }
     var loading by remember { mutableStateOf(setOf<String>()) }
@@ -50,16 +56,17 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var manualPath by remember { mutableStateOf("") }
     if (draft == null) {
         LaunchedEffect(Unit) { navigator.back() }
         return
     }
     val current = draft
-
-    fun node(share: String, folder: String): String = "$share\u0000$folder"
+    val shares = listedShares?.let { FolderPick.mergeShares(it, extraShares, current.share) }
 
     suspend fun loadKids(share: String, folder: String): List<String>? {
-        val id = node(share, folder)
+        val id = FolderPick.nodeId(share, folder)
         if (id in kids) return kids.getValue(id)
         loading = loading + id
         val found = withContext(Dispatchers.IO) {
@@ -83,9 +90,12 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
         }
     }
 
-    fun expand(share: String, folder: String) {
-        val id = node(share, folder)
-        if (id in open && id in kids) return
+    fun toggleExpand(share: String, folder: String) {
+        val id = FolderPick.nodeId(share, folder)
+        if (id in open) {
+            open = open - id
+            return
+        }
         if (id in loading) return
         scope.launch {
             if (loadKids(share, folder) != null) open = open + id
@@ -94,7 +104,7 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
 
     LaunchedEffect(current.host, current.username, attempt) {
         problem = null
-        shares = null
+        listedShares = null
         kids = emptyMap()
         open = emptySet()
         loading = emptySet()
@@ -105,32 +115,87 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
         }
         found.onFailure {
             problem = explain(it, listOfNotNull(current.password))
-            shares = emptyList()
+            listedShares = emptyList()
             return@LaunchedEffect
         }
-        val disks = (found.getOrDefault(emptyList()) + listOfNotNull(current.share)).distinct()
-        shares = disks
-        val share = selectedShare?.takeIf { it in disks } ?: disks.firstOrNull()
-        if (share == null) return@LaunchedEffect
-        if (selectedShare == null || selectedShare !in disks) {
-            selectedShare = share
-            selectedFolder = ""
-        }
-        val path = if (selectedShare == current.share) selectedFolder else ""
-        for (folder in folderChain(path)) {
-            if (loadKids(share, folder) != null) open = open + node(share, folder)
-        }
-        for (disk in disks) {
-            if (disk == share) continue
-            if (loadKids(disk, "") != null) open = open + node(disk, "")
+        listedShares = found.getOrDefault(emptyList())
+        val disks = FolderPick.mergeShares(listedShares.orEmpty(), extraShares, current.share)
+        val share = selectedShare?.takeIf { it in disks }
+            ?: current.share?.takeIf { it in disks }
+            ?: disks.firstOrNull()
+        if (share != null) {
+            if (selectedShare == null || selectedShare !in disks) selectedShare = share
+            val path = if (selectedShare == current.share || selectedShare == share) {
+                BackupPaths.folder(selectedFolder.ifBlank { current.folder })
+            } else {
+                ""
+            }
+            if (selectedShare == share && current.folder.isNotBlank() && path == BackupPaths.folder(current.folder)) {
+                selectedFolder = BackupPaths.folder(current.folder)
+            }
+            for (folder in FolderPick.ancestorChain(path)) {
+                if (loadKids(share, folder) != null) open = open + FolderPick.nodeId(share, folder)
+            }
         }
     }
 
     fun pick(share: String, folder: String) {
         selectedShare = share
-        selectedFolder = folder
+        selectedFolder = BackupPaths.folder(folder)
         problem = null
-        expand(share, folder)
+    }
+
+    fun addShare() {
+        val name = FolderPick.manualShare(shareDraft) ?: run {
+            problem = "That is not a valid share name."
+            return
+        }
+        problem = null
+        extraShares = (extraShares + name).distinct()
+        shareDraft = ""
+        if (selectedShare == null) selectedShare = name
+        scope.launch {
+            val id = FolderPick.nodeId(name, "")
+            if (loadKids(name, "") != null) open = open + id
+        }
+    }
+
+    fun applyManualPath() {
+        val share = selectedShare ?: run {
+            problem = "Pick or type a share first."
+            return
+        }
+        val folder = FolderSearch.path(manualPath) ?: run {
+            problem = "That path does not look like a folder path."
+            return
+        }
+        problem = null
+        busy = true
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    container.smb.folderExists(
+                        current.host,
+                        current.username,
+                        current.password,
+                        current.domain,
+                        share,
+                        folder,
+                    )
+                }
+            }
+            busy = false
+            ok.onSuccess { exists ->
+                if (!exists) {
+                    problem = "That folder was not found on the share. Check the path or create it from the tree."
+                } else {
+                    pick(share, folder)
+                    showAdvanced = false
+                }
+            }.onFailure {
+                problem = explain(it, listOfNotNull(current.password))
+            }
+        }
     }
 
     fun save() {
@@ -157,7 +222,8 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
             val password = current.password
             if (password.isNullOrEmpty()) container.vault.forgetPassword(id) else container.vault.setPassword(id, password)
             busy = false
-            navigator.replace(Route.Home)
+            val firstTime = current.existingId == null
+            if (firstTime) navigator.replace(Route.LayoutPick) else navigator.replace(Route.Home)
         }
     }
 
@@ -165,8 +231,8 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
         val share = selectedShare ?: return
         if (busy) return
         val parent = selectedFolder
-        val parentId = node(share, parent)
-        val name = freshFolder(kids[parentId].orEmpty())
+        val parentId = FolderPick.nodeId(share, parent)
+        val name = FolderPick.freshChildName(kids[parentId].orEmpty())
         busy = true
         scope.launch {
             val made = withContext(Dispatchers.IO) {
@@ -191,7 +257,7 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
         }
     }
 
-    val rows = treeRows(shares.orEmpty(), open, kids)
+    val rows = FolderPick.treeRows(shares.orEmpty(), open, kids)
     Column(
         Modifier
             .fillMaxSize()
@@ -200,42 +266,75 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
             .navigationBarsPadding()
             .imePadding(),
     ) {
+        OnboardingSteps(current = 3)
         Column(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Wordmark(40.sp)
-            Text("Pick a folder", color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Black)
+            Text("Choose a folder", color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Black)
             Text(current.label, color = Dim, fontSize = 16.sp)
+            Text("Tap a row to select it. Use ▸ to open subfolders.", color = Dim, fontSize = 14.sp)
             selectedShare?.let { share ->
-                Text(
-                    pathLabel(share, selectedFolder),
-                    color = Sky,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
+                Breadcrumbs(
+                    crumbs = FolderPick.breadcrumbs(share, selectedFolder),
+                    onCrumb = { crumb -> pick(crumb.share, crumb.folder) },
                 )
             }
-            if (shares == null && problem == null) CircularProgressIndicator(color = Sky)
+            if (shares == null && problem == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Sky, trackColor = Panel)
+                    Text("Loading shares from ${current.host}…", color = Dim, fontSize = 14.sp)
+                }
+            }
             rows.forEach { row ->
-                val id = node(row.share, row.folder)
-                val chosen = row.share == selectedShare && row.folder == selectedFolder
-                TreeRow(
+                val id = FolderPick.nodeId(row.share, row.folder)
+                val chosen = row.share == selectedShare && BackupPaths.folder(row.folder) == BackupPaths.folder(selectedFolder)
+                FolderTreeRow(
                     name = row.name,
                     depth = row.depth,
                     open = id in open,
                     waiting = id in loading,
                     chosen = chosen,
-                    onClick = { pick(row.share, row.folder) },
+                    onExpand = { toggleExpand(row.share, row.folder) },
+                    onSelect = { pick(row.share, row.folder) },
                 )
             }
-            if (shares != null && shares!!.isEmpty()) {
-                Text("No folders showed up on this server.", color = Dim, fontSize = 16.sp)
-                Pill("Try again") { attempt += 1 }
+            if (shares != null && shares.isEmpty()) {
+                Text(
+                    "No shares were listed. Some drives hide the list — type a share name below (for example media or backup).",
+                    color = Dim,
+                    fontSize = 16.sp,
+                )
             }
-            problem?.let { Text(it, color = Coral, fontSize = 16.sp) }
+            if (shares != null) {
+                Text("Share name", color = Mist, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                SearchBox("e.g. media", shareDraft) { shareDraft = it }
+                Pill("Use this share") { addShare() }
+            }
+            if (problem != null) {
+                Text(problem!!, color = Coral, fontSize = 16.sp)
+                Pill("Try again") { attempt += 1; problem = null }
+            }
+            Pill(if (showAdvanced) "Hide typed path" else "Type a folder path (advanced)") {
+                showAdvanced = !showAdvanced
+            }
+            if (showAdvanced) {
+                Text(
+                    "Paste or type the folder inside the share, using forward slashes.",
+                    color = Dim,
+                    fontSize = 14.sp,
+                )
+                SearchBox(
+                    placeholder = selectedShare?.let { "$it/backup/phone" } ?: "share/backup",
+                    value = manualPath,
+                    onChange = { manualPath = it },
+                )
+                Pill(if (busy) "Checking…" else "Use typed path") { applyManualPath() }
+            }
         }
         if (selectedShare != null) {
             Column(
@@ -243,11 +342,11 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ActionButton(
-                    if (busy) "Adding" else "New folder",
+                    if (busy) "Working…" else "New subfolder here",
                     modifier = Modifier.fillMaxWidth(),
                 ) { createFolder() }
                 ActionButton(
-                    if (busy) "Saving" else "Use this folder",
+                    if (busy) "Saving…" else "Use this folder",
                     primary = true,
                     modifier = Modifier.fillMaxWidth(),
                 ) { save() }
@@ -256,73 +355,73 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
     }
 }
 
-private data class TreeRowModel(val share: String, val folder: String, val name: String, val depth: Int)
-
-private fun treeRows(shares: List<String>, open: Set<String>, kids: Map<String, List<String>>): List<TreeRowModel> {
-    val rows = mutableListOf<TreeRowModel>()
-    fun walk(share: String, folder: String, name: String, depth: Int) {
-        rows += TreeRowModel(share, folder, name, depth)
-        val id = "$share\u0000$folder"
-        if (id !in open) return
-        for (child in kids[id].orEmpty()) {
-            val next = if (folder.isEmpty()) child else "$folder/$child"
-            walk(share, next, child, depth + 1)
+@Composable
+private fun Breadcrumbs(
+    crumbs: List<FolderPick.Crumb>,
+    onCrumb: (FolderPick.Crumb) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        crumbs.forEachIndexed { index, crumb ->
+            if (index > 0) Text("/", color = Dim, fontSize = 14.sp)
+            Pill(crumb.label) { onCrumb(crumb) }
         }
     }
-    shares.forEach { walk(it, "", it, 0) }
-    return rows
-}
-
-private fun folderChain(folder: String): List<String> {
-    if (folder.isBlank()) return listOf("")
-    val parts = folder.split('/').filter { it.isNotBlank() }
-    val chain = mutableListOf("")
-    var path = ""
-    for (part in parts) {
-        path = if (path.isEmpty()) part else "$path/$part"
-        chain += path
-    }
-    return chain
-}
-
-private fun freshFolder(existing: List<String>): String {
-    val taken = existing.map { it.lowercase() }.toSet()
-    if ("new folder" !in taken) return "New folder"
-    var number = 2
-    while ("new folder $number" in taken) number += 1
-    return "New folder $number"
 }
 
 @Composable
-private fun TreeRow(
+private fun FolderTreeRow(
     name: String,
     depth: Int,
     open: Boolean,
     waiting: Boolean,
     chosen: Boolean,
-    onClick: () -> Unit,
+    onExpand: () -> Unit,
+    onSelect: () -> Unit,
 ) {
     val mark = when {
         waiting -> "…"
         open -> "▾"
         else -> "▸"
     }
-    FocusCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.padding(start = 8.dp + (18.dp * depth), end = 12.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FocusCard(
+            onClick = onExpand,
+            modifier = Modifier.padding(start = (12 * depth).dp),
+            shape = TreeChevronShape,
         ) {
-            Text(mark, color = Sky, fontSize = 18.sp, fontFamily = FontFamily.Monospace)
             Text(
-                name,
-                color = if (chosen) Sky else Mist,
+                mark,
+                color = Sky,
                 fontSize = 18.sp,
-                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             )
+        }
+        FocusCard(
+            onClick = onSelect,
+            modifier = Modifier.weight(1f),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    name,
+                    color = if (chosen) Sky else Mist,
+                    fontSize = 18.sp,
+                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
         }
     }
 }
 
-private fun pathLabel(share: String, folder: String): String =
-    if (folder.isBlank()) share else "$share/${folder.trim('/')}"
+private val TreeChevronShape = RoundedCornerShape(12.dp)
