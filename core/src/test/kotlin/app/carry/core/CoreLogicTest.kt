@@ -18,6 +18,7 @@ import app.carry.core.sync.BackupPlan
 import app.carry.core.sync.FolderPick
 import app.carry.core.sync.FolderSearch
 import app.carry.core.sync.MediaFilter
+import app.carry.core.sync.ShareFilter
 import app.carry.core.sync.ShareNames
 import app.carry.core.sync.SyncClock
 import app.carry.core.text.FileNames
@@ -152,6 +153,15 @@ class CoreLogicTest {
     fun suffixKeepsTheExtension() {
         assertEquals("2026/03/a (2).jpg", FileNames.suffixed("2026/03/a.jpg", 2))
         assertEquals("note (3)", FileNames.suffixed("note", 3))
+    }
+
+    @Test
+    fun shareFilterKeepsDisksAndDropsIpcAndPrint() {
+        assertTrue(ShareFilter.diskTree(ShareFilter.STYPE_DISKTREE, "media"))
+        assertFalse(ShareFilter.diskTree(ShareFilter.STYPE_IPC, "IPC$"))
+        assertFalse(ShareFilter.diskTree(ShareFilter.STYPE_PRINTQ, "HP"))
+        assertTrue(ShareFilter.looksLikeDiskShare("PRIVATEPI"))
+        assertFalse(ShareFilter.looksLikeDiskShare("IPC$"))
     }
 
     @Test

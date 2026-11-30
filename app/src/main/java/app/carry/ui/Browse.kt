@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,6 +56,8 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
     var busy by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var showShareDetails by remember { mutableStateOf(false) }
+    var shareDetail by remember { mutableStateOf<String?>(null) }
     var manualPath by remember { mutableStateOf("") }
     if (draft == null) {
         LaunchedEffect(Unit) { navigator.back() }
@@ -102,15 +103,21 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
         }
     }
 
-    LaunchedEffect(current.host, current.username, attempt) {
+    LaunchedEffect(current.host, current.username, current.password, current.domain, attempt) {
         problem = null
+        shareDetail = null
         listedShares = null
         kids = emptyMap()
         open = emptySet()
         loading = emptySet()
         val found = withContext(Dispatchers.IO) {
             runCatching {
-                container.smb.shares(current.host, current.username, current.password, current.domain)
+                container.smb.shareListing(
+                    current.host,
+                    current.username,
+                    current.password,
+                    current.domain,
+                )
             }
         }
         found.onFailure {
@@ -118,7 +125,9 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
             listedShares = emptyList()
             return@LaunchedEffect
         }
-        listedShares = found.getOrDefault(emptyList())
+        val listing = found.getOrThrow()
+        listedShares = listing.shares
+        shareDetail = listing.detail
         val disks = FolderPick.mergeShares(listedShares.orEmpty(), extraShares, current.share)
         val share = selectedShare?.takeIf { it in disks }
             ?: current.share?.takeIf { it in disks }
@@ -305,10 +314,21 @@ fun BrowseScreen(container: AppContainer, navigator: Navigator, draftPad: DraftP
             }
             if (shares != null && shares.isEmpty()) {
                 Text(
-                    "No shares were listed. Some drives hide the list — type a share name below (for example media or backup).",
+                    "No shares were listed. Some drives hide the list — type a share name below (for example media or PRIVATEPI).",
                     color = Dim,
                     fontSize = 16.sp,
                 )
+            }
+            if (!shareDetail.isNullOrBlank()) {
+                Pill(if (showShareDetails) "Hide details" else "Details") { showShareDetails = !showShareDetails }
+                if (showShareDetails) {
+                    Text(
+                        shareDetail!!,
+                        color = Dim,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                    )
+                }
             }
             if (shares != null) {
                 Text("Share name", color = Mist, fontSize = 16.sp, fontWeight = FontWeight.Bold)
