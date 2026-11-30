@@ -73,6 +73,12 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+
+    testOptions {
+        unitTests.all {
+            it.useJUnitPlatform()
+        }
+    }
 }
 
 base {
@@ -97,10 +103,20 @@ dependencies {
     implementation(libs.datastore)
     implementation(libs.okhttp)
     implementation(libs.smbj)
+    implementation(libs.dcerpc)
     implementation(libs.bcprov)
     implementation(libs.slf4j.nop)
     coreLibraryDesugaring(libs.desugar)
     debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.smbj)
+    testImplementation(libs.dcerpc)
+    testImplementation(libs.kotlin.test.junit5)
+    testImplementation(libs.slf4j.nop)
+    testImplementation(libs.bcprov)
+}
+
+configurations.all {
+    resolutionStrategy.force("com.hierynomus:smbj:${libs.versions.smbj.get()}")
 }
 
 tasks.register<Copy>("exportApk") {

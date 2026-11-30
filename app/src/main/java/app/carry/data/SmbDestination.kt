@@ -10,6 +10,7 @@ import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.msfscc.FileAttributes
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
+import com.hierynomus.mssmb2.SMB2Dialect
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.mssmb2.SMBApiException
 import com.hierynomus.smbj.SMBClient
@@ -26,10 +27,23 @@ class CarryException(message: String) : Exception(message)
 /** FILE_CREATE refused because the name is already on the drive. The existing file is left alone. */
 class AlreadyThere : Exception()
 
+data class ShareListing(
+    val shares: List<String>,
+    val detail: String? = null,
+)
+
 class SmbDestination {
     private val config: SmbConfig = SmbConfig.builder()
         .withTimeout(12, TimeUnit.SECONDS)
         .withSoTimeout(20, TimeUnit.SECONDS)
+        .withDialects(
+            SMB2Dialect.SMB_2_0_2,
+            SMB2Dialect.SMB_2_1,
+            SMB2Dialect.SMB_3_0,
+            SMB2Dialect.SMB_3_0_2,
+            SMB2Dialect.SMB_3_1_1,
+        )
+        .withMultiProtocolNegotiate(true)
         .build()
 
     private companion object {
@@ -38,26 +52,51 @@ class SmbDestination {
         const val MATCH_LIMIT = 40
     }
 
-    fun shares(host: String, username: String?, password: String?, domain: String?): List<String> =
-        useSession(host, username, password, domain) { session ->
-            val listed = runCatching { ShareWire.list(session) }.getOrDefault(emptyList())
-                .mapNotNull { ShareNames.tidy(it) }
-            if (listed.isNotEmpty()) return@useSession listed.distinct()
-            val found = mutableListOf<String>()
-            for (name in ShareNames.guesses(host)) {
-                try {
-                    val share = session.connectShare(name)
-                    try {
-                        if (share is DiskShare) found += name
-                    } finally {
-                        runCatching { share.close() }
-                    }
-                } catch (_: Exception) {
-                    // That name is not a disk. Keep going.
-                }
-            }
-            found.distinct()
+    fun shareListing(
+        host: String,
+        username: String?,
+        password: String?,
+        domain: String?,
+    ): ShareListing = useSession(host, username, password, domain) { session ->
+        val wire = runCatching { ShareWire.list(session) }.getOrElse { error ->
+            return@useSession ShareListing(
+                emptyList(),
+                error.message ?: error.javaClass.simpleName,
+            )
         }
+        val notes = mutableListOf<String>()
+        wire.detail?.let { notes += it }
+        var names = wire.names
+        if (names.isEmpty()) {
+            notes += "Fell back to probing common share names."
+            names = probeDiskShares(session, host)
+            if (names.isEmpty()) notes += "No disk shares answered during probe."
+        }
+        ShareListing(
+            names.distinct(),
+            notes.filter { it.isNotBlank() }.joinToString("\n").ifBlank { null },
+        )
+    }
+
+    fun shares(host: String, username: String?, password: String?, domain: String?): List<String> =
+        shareListing(host, username, password, domain).shares
+
+    private fun probeDiskShares(session: Session, host: String): List<String> {
+        val found = mutableListOf<String>()
+        for (name in ShareNames.guesses(host)) {
+            try {
+                val share = session.connectShare(name)
+                try {
+                    if (share is DiskShare) found += name
+                } finally {
+                    runCatching { share.close() }
+                }
+            } catch (_: Exception) {
+                // That name is not a disk. Keep going.
+            }
+        }
+        return found.distinct()
+    }
 
     fun folderExists(
         host: String,

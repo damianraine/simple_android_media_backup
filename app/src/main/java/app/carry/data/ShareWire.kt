@@ -1,6 +1,8 @@
 package app.carry.data
 
 import app.carry.core.net.ShareEnum
+import app.carry.core.sync.ShareFilter
+import app.carry.core.sync.ShareNames
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.msfscc.FileAttributes
 import com.hierynomus.mssmb2.SMB2CreateDisposition
@@ -9,17 +11,68 @@ import com.hierynomus.mssmb2.SMB2ImpersonationLevel
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.PipeShare
+import com.rapid7.client.dcerpc.mssrvs.ServerService
+import com.rapid7.client.dcerpc.transport.SMBTransportFactories
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 
-/**
- * Asks the server which disks it publishes. SMB has no share list in the dialect we speak,
- * so this is a short DCE call on the srvsvc pipe. A failure returns an empty list.
- */
+data class ShareWireResult(
+    val names: List<String>,
+    val detail: String? = null,
+)
+
+/** Lists disk shares via srvsvc (dcerpc), with a short legacy stub fallback. */
 internal object ShareWire {
-    fun list(session: Session): List<String> {
+    fun list(session: Session): ShareWireResult {
+        val notes = mutableListOf<String>()
+        try {
+            val transport = SMBTransportFactories.SRVSVC.getTransport(session)
+            val service = ServerService(transport)
+            val level1 = runCatching {
+                service.shares1.mapNotNull { share ->
+                    val name = share.netName ?: return@mapNotNull null
+                    if (!ShareFilter.diskTree(share.type, name)) return@mapNotNull null
+                    ShareNames.tidy(name)
+                }.distinct()
+            }.getOrElse { error ->
+                notes += rpcNote("NetShareEnum (level 1)", error)
+                emptyList()
+            }
+            if (level1.isNotEmpty()) return ShareWireResult(level1, joinNotes(notes))
+
+            val level0 = runCatching {
+                service.shares0.mapNotNull { share ->
+                    val name = share.netName ?: return@mapNotNull null
+                    if (!ShareFilter.looksLikeDiskShare(name)) return@mapNotNull null
+                    ShareNames.tidy(name)
+                }.distinct()
+            }.getOrElse { error ->
+                notes += rpcNote("NetShareEnum (level 0)", error)
+                emptyList()
+            }
+            if (level0.isNotEmpty()) return ShareWireResult(level0, joinNotes(notes))
+        } catch (error: Exception) {
+            notes += rpcNote("srvsvc bind", error)
+        }
+
+        val legacy = runCatching { legacyStubEnum(session) }.getOrElse { error ->
+            notes += rpcNote("hand-rolled NetrShareEnum stub", error)
+            emptyList()
+        }
+        if (legacy.isNotEmpty()) return ShareWireResult(legacy, joinNotes(notes))
+        return ShareWireResult(emptyList(), joinNotes(notes))
+    }
+
+    private fun rpcNote(step: String, error: Throwable): String =
+        "$step: ${error.message ?: error.javaClass.simpleName}"
+
+    private fun joinNotes(notes: List<String>): String? =
+        notes.filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+
+    private fun legacyStubEnum(session: Session): List<String> {
         val tree = session.connectShare("IPC$")
         try {
-            val pipes = tree as? PipeShare ?: return emptyList()
+            val pipes = tree as? PipeShare ?: throw IOException("IPC$ is not a pipe share.")
             val pipe = pipes.open(
                 "srvsvc",
                 SMB2ImpersonationLevel.Impersonation,
@@ -35,9 +88,9 @@ internal object ShareWire {
             )
             try {
                 val bound = pipe.transact(bindPdu())
-                if (!accepted(bound)) return emptyList()
+                if (!accepted(bound)) throw IOException("DCE bind was not accepted.")
                 val answer = pipe.transact(enumPdu())
-                val stub = stubOf(answer) ?: return emptyList()
+                val stub = stubOf(answer) ?: throw IOException("Empty RPC response.")
                 return ShareEnum.diskNames(stub)
             } finally {
                 runCatching { pipe.close() }
