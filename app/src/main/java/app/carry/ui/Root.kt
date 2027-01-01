@@ -33,6 +33,8 @@ sealed interface Route {
     data object LayoutPick : Route
     data object Home : Route
     data object Settings : Route
+    data object History : Route
+    data class HistoryDetail(val jobId: String) : Route
 }
 
 data class Draft(
@@ -80,9 +82,18 @@ fun CarryRoot(
     container: AppContainer,
     navigator: Navigator = viewModel(),
     draftPad: DraftPad = viewModel(),
+    pendingHistoryId: String? = null,
+    onPendingHistoryConsumed: () -> Unit = {},
 ) {
     val activity = LocalContext.current as? Activity
     var notice by remember { mutableStateOf<NoticeRequest?>(null) }
+    LaunchedEffect(pendingHistoryId) {
+        val id = pendingHistoryId ?: return@LaunchedEffect
+        navigator.replace(Route.Home)
+        navigator.push(Route.History)
+        navigator.push(Route.HistoryDetail(id))
+        onPendingHistoryConsumed()
+    }
     BackHandler(enabled = true) {
         when {
             notice != null -> notice = null
@@ -91,7 +102,7 @@ fun CarryRoot(
         }
     }
     Box(Modifier.fillMaxSize()) {
-        when (navigator.route) {
+        when (val route = navigator.route) {
             Route.Boot -> BootScreen(container, navigator)
             Route.Find -> FindScreen(container, navigator, draftPad)
             Route.SignIn -> SignInScreen(container, navigator, draftPad)
@@ -99,6 +110,8 @@ fun CarryRoot(
             Route.LayoutPick -> LayoutPickScreen(container, navigator)
             Route.Home -> HomeScreen(container, navigator)
             Route.Settings -> SettingsScreen(container, navigator, draftPad)
+            Route.History -> HistoryScreen(container, navigator)
+            is Route.HistoryDetail -> HistoryScreen(container, navigator, openJobId = route.jobId)
         }
         notice?.let { request ->
             Notice(

@@ -31,8 +31,10 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import app.carry.AppContainer
 import app.carry.BuildConfig
+import app.carry.data.BatteryHints
 import app.carry.data.CarrySchedule
 import app.carry.data.MediaAccess
+import app.carry.data.SyncNotify
 import app.carry.core.sync.SyncClock
 import app.carry.core.text.WhenText
 import java.time.ZoneId
@@ -48,6 +50,10 @@ fun HomeScreen(container: AppContainer, navigator: Navigator) {
     val destination = settings.active()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+    val batteryRestricted = !BatteryHints.isIgnoringOptimizations(context)
     val waiting = work.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
     val running = live.running || work.any { it.state == WorkInfo.State.RUNNING }
     val zone = ZoneId.systemDefault()
@@ -101,6 +107,23 @@ fun HomeScreen(container: AppContainer, navigator: Navigator) {
         if (!MediaAccess.granted(context)) {
             Text("Allow photo and video access so Carry can see what to copy.", color = Gold, fontSize = 16.sp)
             Pill("Allow access") { permission.launch(MediaAccess.permissions()) }
+        }
+        if (destination != null && !notificationsGranted) {
+            Text(
+                "Allow notifications so Carry can tell you when a background copy finishes.",
+                color = Gold,
+                fontSize = 16.sp,
+            )
+            Pill("Allow notifications") { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+        if (destination != null && batteryRestricted) {
+            Text(
+                "Battery optimisation may delay scheduled copies on Samsung and other phones. " +
+                    "Allow Carry to run in the background for reliable backups.",
+                color = Gold,
+                fontSize = 16.sp,
+            )
+            Pill("Allow unrestricted battery") { BatteryHints.requestIgnoreOptimizations(context) }
         }
         if (destination != null) {
             ActionButton(
@@ -156,6 +179,9 @@ fun HomeScreen(container: AppContainer, navigator: Navigator) {
                     fontSize = 13.sp,
                 )
             }
+        }
+        if (destination != null) {
+            Pill("Sync history") { navigator.push(Route.History) }
         }
         Pill("Settings") { navigator.push(Route.Settings) }
         Text(
