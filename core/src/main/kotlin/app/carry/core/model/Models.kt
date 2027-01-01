@@ -45,6 +45,8 @@ data class CarrySettings(
     val lastSync: SyncReport? = null,
     /** Slot id of the last automatic copy that finished, so the backstop does not do it again. */
     val completedSlot: String? = null,
+    /** Post a notification when a background copy finishes. */
+    val notifyOnComplete: Boolean = true,
 ) {
     fun active(): Destination? =
         destinations.firstOrNull { it.id == activeDestinationId } ?: destinations.firstOrNull()

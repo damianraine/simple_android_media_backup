@@ -39,6 +39,7 @@ import app.carry.core.text.WhenText
 import app.carry.data.AppUpdate
 import app.carry.data.CarrySchedule
 import app.carry.data.ScheduleMirror
+import app.carry.data.SyncNotify
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -123,6 +124,28 @@ fun SettingsScreen(container: AppContainer, navigator: Navigator, draftPad: Draf
             color = Dim,
             fontSize = 14.sp,
         )
+        Text("Notifications", color = Mist, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "When a scheduled or background copy finishes, Carry can show a short summary. " +
+                "Progress still appears while a copy is running.",
+            color = Dim,
+            fontSize = 16.sp,
+        )
+        Pill(
+            if (settings.notifyOnComplete) "Completion alerts · on" else "Completion alerts · off",
+        ) {
+            scope.launch {
+                container.settings.update { it.copy(notifyOnComplete = !it.notifyOnComplete) }
+            }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !SyncNotify.canPost(context)) {
+            Text("Notifications are blocked at the system level.", color = Gold, fontSize = 16.sp)
+            Pill("Open notification settings") {
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                context.startActivity(intent)
+            }
+        }
         Text("Copy times", color = Mist, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
             if (SyncClock.normalize(settings.syncMinutes).isEmpty()) {

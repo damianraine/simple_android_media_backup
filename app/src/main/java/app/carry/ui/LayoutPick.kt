@@ -12,10 +12,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,8 +31,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LayoutPickScreen(container: AppContainer, navigator: Navigator) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by container.settings.settings.collectAsStateWithLifecycle()
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     Column(
         Modifier
             .fillMaxSize()
@@ -72,6 +79,9 @@ fun LayoutPickScreen(container: AppContainer, navigator: Navigator) {
             }
         }
         ActionButton("Done", primary = true, modifier = Modifier.fillMaxWidth()) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
             navigator.replace(Route.Home)
         }
     }
